@@ -13,7 +13,7 @@ import {
   Type,
   Undo2,
 } from "lucide-react";
-import type { TopMenuProps, TranslationKey } from "../types";
+import type { Language, TopMenuProps, TranslationKey } from "../types";
 
 const ICON = 18;
 const iconBtn = {
