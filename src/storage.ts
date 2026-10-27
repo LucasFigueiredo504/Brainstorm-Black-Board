@@ -1,4 +1,4 @@
-import type { BoardMeta, Item, Library } from "./types";
+import type { Item, Library } from "./types";
 
 export type { BoardMeta, Item, Library } from "./types";
 
