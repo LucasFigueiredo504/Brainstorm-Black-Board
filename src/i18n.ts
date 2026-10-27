@@ -1,8 +1,4 @@
-import type {
-  Language,
-  TranslationKey,
-  TranslationMessages,
-} from "./types";
+import type { Language, TranslationMessages } from "./types";
 
 const EN = {
   language: "Language",
