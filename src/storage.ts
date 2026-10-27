@@ -1,27 +1,6 @@
-export interface Item {
-  id: string;
-  src: string; // data URL (empty for text and group nodes)
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  z: number;
-  type?: "image" | "text" | "group"; // undefined = image (older saves)
-  text?: string; // text nodes: the content | group nodes: the title
-  fs?: number; // font size in px (text nodes only)
-  ff?: string; // font family key (text nodes only)
-  color?: string; // text nodes: text color | groups: frame color (hex); undefined = theme
-}
+import type { BoardMeta, Item, Library } from "./types";
 
-export interface BoardMeta {
-  id: string;
-  name: string;
-}
-
-export interface Library {
-  boards: BoardMeta[];
-  current: string;
-}
+export type { BoardMeta, Item, Library } from "./types";
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -61,12 +40,17 @@ async function kvDel(key: string): Promise<void> {
   });
 }
 
-/** Load the list of boards. On first run, creates "Board 1" (keeping any older single-board save). */
-export async function loadLibrary(): Promise<Library> {
+/** Load the list of boards. On first run, creates a named board (keeping any older single-board save). */
+export async function loadLibrary(
+  defaultBoardName = "Quadro 1",
+): Promise<Library> {
   const lib = await kvGet<Library>("library");
   if (lib && lib.boards.length) return lib;
   const id = crypto.randomUUID();
-  const fresh: Library = { boards: [{ id, name: "Quadro 1" }], current: id };
+  const fresh: Library = {
+    boards: [{ id, name: defaultBoardName }],
+    current: id,
+  };
   const legacy = await kvGet<Item[]>("board");
   if (legacy && legacy.length) await kvSet(`board:${id}`, legacy);
   await kvSet("library", fresh);

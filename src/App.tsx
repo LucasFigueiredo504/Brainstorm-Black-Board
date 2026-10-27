@@ -1,62 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, DragEvent, PointerEvent } from "react";
+import type { DragEvent, PointerEvent } from "react";
+import { getInitialLanguage, TRANSLATIONS } from "./i18n";
+import type {
+  DragState,
+  Item,
+  Library,
+  Language,
+  Rect,
+  ThemeKey,
+  TranslationKey,
+} from "./types";
 import {
-  Download,
-  Eraser,
-  FileDown,
-  FileUp,
-  Frame,
-  ImageDown,
-  ImagePlus,
-  Maximize,
-  PanelLeft,
-  PanelLeftClose,
-  Pencil,
-  Trash2,
-  Type,
-} from "lucide-react";
-import {
-  loadLibrary,
-  saveLibrary,
-  loadItems,
-  saveItems,
   deleteItems,
   loadImage,
+  loadItems,
+  loadLibrary,
+  saveItems,
+  saveLibrary,
 } from "./storage";
-import type { Item, Library } from "./storage";
-
-interface DragState {
-  id: string;
-  mode: "move" | "resize";
-  sx: number;
-  sy: number;
-  ox: number;
-  oy: number;
-  ow: number;
-  oh: number;
-  ofs: number;
-  // when moving a group: starting positions of the items inside it
-  members?: Record<string, { x: number; y: number }>;
-}
-
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import Board from "./components/Board";
+import SideMenu from "./components/SideMenu";
+import TopMenu from "./components/TopMenu";
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 4;
 
-type ThemeKey = "dark" | "white" | "beige";
-
 const THEMES: Record<
   ThemeKey,
-  { label: string; scheme: "dark" | "light"; vars: Record<string, string> }
+  { scheme: "dark" | "light"; vars: Record<string, string> }
 > = {
   dark: {
-    label: "Escuro",
     scheme: "dark",
     vars: {
       "--bg": "#141518",
@@ -71,7 +44,6 @@ const THEMES: Record<
     },
   },
   white: {
-    label: "Branco",
     scheme: "light",
     vars: {
       "--bg": "#f4f4f5",
@@ -86,7 +58,6 @@ const THEMES: Record<
     },
   },
   beige: {
-    label: "Bege",
     scheme: "light",
     vars: {
       "--bg": "#e9e1cf",
@@ -101,14 +72,19 @@ const THEMES: Record<
     },
   },
 };
+const THEME_LABELS: Record<ThemeKey, TranslationKey> = {
+  dark: "themeDark",
+  white: "themeWhite",
+  beige: "themeBeige",
+};
 
 // Fonts available for text nodes (loaded in the CSS @import)
-const FONTS: Record<string, { label: string; css: string }> = {
-  sans: { label: "Sans", css: '"IBM Plex Sans", system-ui, sans-serif' },
-  serif: { label: "Serifada", css: '"Playfair Display", Georgia, serif' },
-  mono: { label: "Mono", css: '"Courier New", ui-monospace, monospace' },
-  hand: { label: "Manuscrita", css: '"Caveat", cursive' },
-  display: { label: "Título", css: '"Bebas Neue", Impact, sans-serif' },
+const FONTS: Record<string, { label: TranslationKey; css: string }> = {
+  sans: { label: "fontSans", css: '"IBM Plex Sans", system-ui, sans-serif' },
+  serif: { label: "fontSerif", css: '"Playfair Display", Georgia, serif' },
+  mono: { label: "fontMono", css: '"Courier New", ui-monospace, monospace' },
+  hand: { label: "fontHand", css: '"Caveat", cursive' },
+  display: { label: "fontDisplay", css: '"Bebas Neue", Impact, sans-serif' },
 };
 const fontCss = (k?: string) => (FONTS[k ?? "sans"] ?? FONTS.sans).css;
 
@@ -199,29 +175,23 @@ function cleanItems(raw: unknown): Item[] {
   return out;
 }
 
-const ICON = 18;
-const iconBtn: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 6,
-  padding: "6px 9px",
-};
-
-const actBtn: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-};
-
 const topZ = (list: Item[]) => list.reduce((m, i) => Math.max(m, i.z), 0) + 1;
 
 export default function App() {
+  const [language, setLanguage] = useState<Language>(getInitialLanguage);
+  const t = (key: TranslationKey) => TRANSLATIONS[language][key];
   const [lib, setLib] = useState<Library | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const history = useRef<{
+    past: Item[][];
+    future: Item[][];
+    groupTimer: ReturnType<typeof setTimeout> | null;
+  }>({ past: [], future: [], groupTimer: null });
   const [sel, setSel] = useState<string | null>(null);
   const [over, setOver] = useState(false);
-  const [status, setStatus] = useState("Carregando…");
+  const [status, setStatus] = useState<TranslationKey>("loading");
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -279,25 +249,101 @@ export default function App() {
 
   const persistLibrary = (next: Library) => {
     setLib(next);
-    saveLibrary(next).catch(() => setStatus("Não foi possível salvar"));
+    saveLibrary(next).catch(() => setStatus("saveFailed"));
   };
+
+  const updateItems = (update: (current: Item[]) => Item[]) => {
+    const current = itemsRef.current;
+    const next = update(current);
+    if (next === current) return;
+    const state = history.current;
+    if (state.groupTimer === null) {
+      state.past.push(current);
+      if (state.past.length > 100) state.past.shift();
+    } else {
+      clearTimeout(state.groupTimer);
+    }
+    state.future = [];
+    state.groupTimer = setTimeout(() => {
+      state.groupTimer = null;
+    }, 500);
+    itemsRef.current = next;
+    setItems(next);
+  };
+
+  const resetHistory = (next: Item[]) => {
+    const state = history.current;
+    if (state.groupTimer) clearTimeout(state.groupTimer);
+    state.past = [];
+    state.future = [];
+    state.groupTimer = null;
+    itemsRef.current = next;
+    setItems(next);
+  };
+
+  const undo = () => {
+    const state = history.current;
+    const previous = state.past.pop();
+    if (!previous) return;
+    if (state.groupTimer) clearTimeout(state.groupTimer);
+    state.groupTimer = null;
+    state.future.push(itemsRef.current);
+    itemsRef.current = previous;
+    setItems(previous);
+    setStatus("saving");
+  };
+
+  const redo = () => {
+    const state = history.current;
+    const next = state.future.pop();
+    if (!next) return;
+    if (state.groupTimer) clearTimeout(state.groupTimer);
+    state.groupTimer = null;
+    state.past.push(itemsRef.current);
+    itemsRef.current = next;
+    setItems(next);
+    setStatus("saving");
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    try {
+      localStorage.setItem("wb-language", language);
+    } catch {
+      // Language selection still works for the current session.
+    }
+  }, [language]);
 
   // Load boards + the last open board once
   useEffect(() => {
     (async () => {
       try {
-        const l = await loadLibrary();
+        const l = await loadLibrary(
+          TRANSLATIONS[getInitialLanguage()].boardNumber.replace("{number}", "1"),
+        );
         const saved = await loadItems(l.current);
         activeId.current = l.current;
         zTop.current = topZ(saved);
         setLib(l);
-        setItems(saved);
-        setStatus(saved.length ? "Quadro restaurado" : "Pronto");
+        resetHistory(saved);
+        setStatus(saved.length ? "boardRestored" : "ready");
       } catch {
         const id = crypto.randomUUID();
         activeId.current = id;
-        setLib({ boards: [{ id, name: "Quadro 1" }], current: id });
-        setStatus("Pronto (salvamento indisponível)");
+        setLib({
+          boards: [
+            {
+              id,
+              name: TRANSLATIONS[getInitialLanguage()].boardNumber.replace(
+                "{number}",
+                "1",
+              ),
+            },
+          ],
+          current: id,
+        });
+        resetHistory([]);
+        setStatus("readyNoSave");
       } finally {
         loaded.current = true;
       }
@@ -310,8 +356,8 @@ export default function App() {
     const id = activeId.current;
     const t = setTimeout(() => {
       saveItems(id, items)
-        .then(() => setStatus("Salvo"))
-        .catch(() => setStatus("Não foi possível salvar"));
+        .then(() => setStatus("saved"))
+        .catch(() => setStatus("saveFailed"));
     }, 500);
     return () => clearTimeout(t);
   }, [items]);
@@ -383,7 +429,7 @@ export default function App() {
   const showBoard = (id: string, list: Item[]) => {
     activeId.current = id;
     zTop.current = topZ(list);
-    setItems(list);
+    resetHistory(list);
     setSel(null);
     setPan({ x: 0, y: 0 });
     setScale(1);
@@ -402,9 +448,9 @@ export default function App() {
       const next = await loadItems(id);
       showBoard(id, next);
       persistLibrary({ ...lib, current: id });
-      setStatus("Quadro aberto");
+      setStatus("boardOpened");
     } catch {
-      setStatus("Não foi possível abrir o quadro");
+      setStatus("boardOpenFailed");
     }
   };
 
@@ -418,7 +464,13 @@ export default function App() {
     const id = crypto.randomUUID();
     showBoard(id, []);
     persistLibrary({
-      boards: [...lib.boards, { id, name: `Quadro ${lib.boards.length + 1}` }],
+      boards: [
+        ...lib.boards,
+        {
+          id,
+          name: t("boardNumber").replace("{number}", String(lib.boards.length + 1)),
+        },
+      ],
       current: id,
     });
     setEditing(id);
@@ -461,7 +513,10 @@ export default function App() {
       showBoard(rest[0].id, next);
       persistLibrary({ boards: rest, current: rest[0].id });
     } else {
-      const fresh = { id: crypto.randomUUID(), name: "Quadro 1" };
+      const fresh = {
+        id: crypto.randomUUID(),
+        name: t("boardNumber").replace("{number}", "1"),
+      };
       showBoard(fresh.id, []);
       persistLibrary({ boards: [fresh], current: fresh.id });
     }
@@ -510,9 +565,9 @@ export default function App() {
         }
       }
       if (added.length) {
-        setItems((p) => [...p, ...added]);
+        updateItems((p) => [...p, ...added]);
         setSel(added[added.length - 1].id);
-        setStatus("Salvando…");
+        setStatus("saving");
       }
     },
     [],
@@ -520,9 +575,9 @@ export default function App() {
 
   const removeSelected = useCallback(() => {
     if (!sel) return;
-    setItems((p) => p.filter((i) => i.id !== sel));
+    updateItems((p) => p.filter((i) => i.id !== sel));
     setSel(null);
-    setStatus("Salvando…");
+    setStatus("saving");
   }, [sel]);
 
   // Copy/paste selected nodes, paste images + Delete key
@@ -542,6 +597,18 @@ export default function App() {
       )
         return;
       if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === "z") {
+          e.preventDefault();
+          if (e.shiftKey) redo();
+          else undo();
+          return;
+        }
+        if (key === "y") {
+          e.preventDefault();
+          redo();
+          return;
+        }
         if (e.key.toLowerCase() === "c" && sel) {
           const selected = items.find((item) => item.id === sel);
           if (selected) {
@@ -561,9 +628,9 @@ export default function App() {
             y: copy.y + 20,
             z: copy.type === "group" ? 0 : zTop.current++,
           };
-          setItems((previous) => [...previous, duplicate]);
+          updateItems((previous) => [...previous, duplicate]);
           setSel(id);
-          setStatus("Salvando…");
+          setStatus("saving");
           return;
         }
       }
@@ -582,7 +649,7 @@ export default function App() {
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("keydown", onKey);
     };
-  }, [addFiles, items, removeSelected, sel]);
+  }, [addFiles, items, redo, removeSelected, sel, undo]);
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -625,7 +692,7 @@ export default function App() {
     // Groups always stay behind the other items
     if (it.type !== "group") {
       const z = zTop.current++;
-      setItems((p) => p.map((i) => (i.id === it.id ? { ...i, z } : i)));
+      updateItems((p) => p.map((i) => (i.id === it.id ? { ...i, z } : i)));
     }
     // Moving a group also moves everything fully inside its frame
     let members: DragState["members"];
@@ -652,7 +719,7 @@ export default function App() {
     if (!d) return;
     const dx = (e.clientX - d.sx) / scale;
     const dy = (e.clientY - d.sy) / scale;
-    setItems((p) =>
+    updateItems((p) =>
       p.map((i) => {
         if (i.id !== d.id) {
           const m = d.members?.[i.id];
@@ -682,7 +749,7 @@ export default function App() {
   const endDrag = () => {
     if (drag.current) {
       drag.current = null;
-      setStatus("Salvando…");
+      setStatus("saving");
     }
   };
 
@@ -708,7 +775,7 @@ export default function App() {
       const r = scroller.current!.getBoundingClientRect();
       const id = crypto.randomUUID();
       const fs = 24;
-      setItems((p) => [
+      updateItems((p) => [
         ...p,
         {
           id,
@@ -726,7 +793,7 @@ export default function App() {
       setSel(id);
       setEditingText(id);
       setTextMode(false);
-      setStatus("Salvando…");
+      setStatus("saving");
       return;
     }
     const onItem = !!(e.target as HTMLElement).closest(".item");
@@ -768,13 +835,13 @@ export default function App() {
     // ignore accidental clicks / tiny drags (the tool stays active)
     if (!r || r.w < 24 || r.h < 24) return;
     const id = crypto.randomUUID();
-    setItems((p) => [
+    updateItems((p) => [
       ...p,
       {
         id,
         src: "",
         type: "group",
-        text: "Grupo",
+        text: t("group"),
         x: r.x,
         y: r.y,
         w: Math.max(MIN_GROUP_W, r.w),
@@ -785,14 +852,11 @@ export default function App() {
     setSel(id);
     setEditingGroup(id); // type the title right away
     setGroupMode(false);
-    setStatus("Salvando…");
+    setStatus("saving");
   };
 
   // ---- Text / group styling ----
   const selItem = items.find((i) => i.id === sel);
-  const selIsText = selItem?.type === "text";
-  const selIsGroup = selItem?.type === "group";
-
   // Recompute the text height after a font change (the wrapping changes)
   const remeasure = (id: string, ff?: string) => {
     const run = async () => {
@@ -810,7 +874,7 @@ export default function App() {
         el.style.height = "auto";
         const h = el.scrollHeight;
         el.style.height = prev;
-        setItems((p) =>
+        updateItems((p) =>
           p.map((i) =>
             i.id === id
               ? { ...i, h: Math.max(Math.round((i.fs ?? 24) * 1.3), h) }
@@ -824,15 +888,15 @@ export default function App() {
 
   const updateSelected = (patch: Partial<Item>) => {
     if (!sel) return;
-    setItems((p) => p.map((i) => (i.id === sel ? { ...i, ...patch } : i)));
-    setStatus("Salvando…");
+    updateItems((p) => p.map((i) => (i.id === sel ? { ...i, ...patch } : i)));
+    setStatus("saving");
     if ("ff" in patch) remeasure(sel, patch.ff);
   };
 
   // Render every item of the list into a single PNG and download it
   const exportPng = async (list: Item[], suffix = "") => {
     if (!list.length) return;
-    setStatus("Exportando…");
+    setStatus("exporting");
     try {
       const pad = 40;
       const minX = Math.min(...list.map((i) => i.x)) - pad;
@@ -909,7 +973,7 @@ export default function App() {
           ctx.font = `600 ${16 * k}px ${fam}`;
           ctx.fillStyle = c;
           ctx.textBaseline = "bottom";
-          ctx.fillText(it.text || "Grupo", gx, gy - 10 * k, gw);
+          ctx.fillText(it.text || t("group"), gx, gy - 10 * k, gw);
           ctx.restore();
           continue;
         }
@@ -957,9 +1021,9 @@ export default function App() {
       a.download = `${(current?.name ?? "quadro").replace(/[\\/:*?"<>|]+/g, "_")}${suffix}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus("Exportado");
+      setStatus("exported");
     } catch {
-      setStatus("Não foi possível exportar");
+      setStatus("exportFailed");
     }
   };
 
@@ -967,7 +1031,7 @@ export default function App() {
   const exportBoard = async (id: string) => {
     const meta = boards.find((b) => b.id === id);
     if (!meta) return;
-    setStatus("Exportando…");
+    setStatus("exporting");
     try {
       const list = id === lib?.current ? items : await loadItems(id);
       const json = JSON.stringify({
@@ -986,16 +1050,16 @@ export default function App() {
       a.download = `${meta.name.replace(/[\\/:*?"<>|]+/g, "_")}.${packed ? "BlackBoard" : "BlackBoard.json"}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus("Quadro exportado");
+      setStatus("boardExported");
     } catch {
-      setStatus("Não foi possível exportar");
+      setStatus("exportFailed");
     }
   };
 
   // Add a board from a file as a NEW board (never overwrites existing ones)
   const importBoard = async (file: File) => {
     if (!lib) return;
-    setStatus("Importando…");
+    setStatus("importing");
     try {
       const data = JSON.parse(await readBoardFile(file));
       if (!data || data.app !== FILE_APP || !Array.isArray(data.items)) {
@@ -1005,7 +1069,7 @@ export default function App() {
       const name =
         typeof data.name === "string" && data.name.trim()
           ? data.name.trim().slice(0, 80)
-          : `Quadro ${lib.boards.length + 1}`;
+          : t("boardNumber").replace("{number}", String(lib.boards.length + 1));
       try {
         await saveItems(lib.current, items);
       } catch {
@@ -1015,9 +1079,9 @@ export default function App() {
       await saveItems(id, list);
       showBoard(id, list);
       persistLibrary({ boards: [...lib.boards, { id, name }], current: id });
-      setStatus("Quadro importado");
+      setStatus("boardImported");
     } catch {
-      setStatus("Arquivo inválido");
+      setStatus("invalidFile");
     }
   };
 
@@ -1027,602 +1091,111 @@ export default function App() {
       setTimeout(() => setConfirmClear(false), 3000);
       return;
     }
-    setItems([]);
+    updateItems(() => []);
     setSel(null);
     setConfirmClear(false);
-    setStatus("Salvando…");
+    setStatus("saving");
   };
 
   return (
     <>
-      <div className="bar">
-        <button
-          onClick={() => setSideOpen((o) => !o)}
-          aria-expanded={sideOpen}
-          title={sideOpen ? "Ocultar quadros" : "Mostrar quadros"}
-          aria-label={sideOpen ? "Ocultar quadros" : "Mostrar quadros"}
-          style={iconBtn}
-        >
-          {sideOpen ? (
-            <PanelLeftClose size={ICON} />
-          ) : (
-            <PanelLeft size={ICON} />
-          )}
-        </button>
-        <h1>{current?.name ?? "Quadro"}</h1>
-        <span className="status" role="status">
-          {status}
-        </span>
-        <input
-          ref={fileInput}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(e) => {
-            if (e.target.files) addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <button
-          className="primary"
-          onClick={() => fileInput.current?.click()}
-          title="Adicionar imagens"
-          aria-label="Adicionar imagens"
-          style={iconBtn}
-        >
-          <ImagePlus size={ICON} />
-        </button>
-        <button
-          className={textMode ? "primary" : undefined}
-          onClick={() => {
-            setTextMode((m) => !m);
-            setGroupMode(false);
-          }}
-          title="Adicionar texto"
-          aria-label="Adicionar texto"
-          aria-pressed={textMode}
-          style={iconBtn}
-        >
-          <Type size={ICON} />
-          {textMode && "Clique no canvas…"}
-        </button>
-        <button
-          className={groupMode ? "primary" : undefined}
-          onClick={() => {
-            setGroupMode((m) => !m);
-            setTextMode(false);
-          }}
-          title="Criar grupo (desenhe um quadro ao redor dos itens)"
-          aria-label="Criar grupo"
-          aria-pressed={groupMode}
-          style={iconBtn}
-        >
-          <Frame size={ICON} />
-          {groupMode && "Desenhe o quadro…"}
-        </button>
-        {(selIsText || selIsGroup) && (
-          <>
-            {selIsText && (
-              <select
-                aria-label="Fonte do texto"
-                value={selItem?.ff ?? "sans"}
-                onChange={(e) => updateSelected({ ff: e.target.value })}
-                style={{
-                  font: "inherit",
-                  color: "var(--ink)",
-                  background: "var(--board)",
-                  border: "1px solid var(--line)",
-                  borderRadius: 6,
-                  padding: "6px 8px",
-                }}
-              >
-                {Object.entries(FONTS).map(([k, f]) => (
-                  <option key={k} value={k}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            {selIsGroup && sel && (
-              <button
-                onClick={() => setEditingGroup(sel)}
-                title="Renomear grupo"
-                aria-label="Renomear grupo"
-                style={iconBtn}
-              >
-                <Pencil size={ICON} />
-              </button>
-            )}
-            <input
-              type="color"
-              aria-label={selIsGroup ? "Cor do grupo" : "Cor do texto"}
-              title={selIsGroup ? "Cor do grupo" : "Cor do texto"}
-              value={
-                selItem?.color ??
-                (selIsGroup
-                  ? themeVar("--accent") || "#2f6fed"
-                  : themeVar("--ink") || "#000000")
-              }
-              onChange={(e) => updateSelected({ color: e.target.value })}
-              style={{ width: 36, height: 32, padding: 2, cursor: "pointer" }}
-            />
-            {selItem?.color && (
-              <button onClick={() => updateSelected({ color: undefined })}>
-                Cor do tema
-              </button>
-            )}
-          </>
-        )}
-        <button
-          disabled={!pan.x && !pan.y && scale === 1}
-          onClick={() => {
-            setPan({ x: 0, y: 0 });
-            setScale(1);
-          }}
-          title="Redefinir visão"
-          aria-label="Redefinir visão"
-          style={iconBtn}
-        >
-          <Maximize size={ICON} />
-          {scale !== 1 && `${Math.round(scale * 100)}%`}
-        </button>
-        <button
-          disabled={!items.length}
-          onClick={() => exportPng(items)}
-          title="Exportar PNG"
-          aria-label="Exportar PNG"
-          style={iconBtn}
-        >
-          <Download size={ICON} />
-        </button>
-        {sel && (
-          <>
-            <button
-              onClick={() => {
-                const it = items.find((i) => i.id === sel);
-                if (!it) return;
-                // a group is exported together with everything inside it
-                exportPng(
-                  it.type === "group" ? [it, ...membersOf(it, items)] : [it],
-                  "-selecionado",
-                );
-              }}
-              title="Exportar selecionado"
-              aria-label="Exportar selecionado"
-              style={iconBtn}
-            >
-              <ImageDown size={ICON} />
-            </button>
-            <button
-              onClick={removeSelected}
-              title={
-                selIsGroup
-                  ? "Desfazer grupo (os itens ficam no quadro)"
-                  : "Excluir selecionado"
-              }
-              aria-label={selIsGroup ? "Desfazer grupo" : "Excluir selecionado"}
-              style={iconBtn}
-            >
-              <Trash2 size={ICON} />
-            </button>
-          </>
-        )}
-        <button
-          disabled={!items.length}
-          onClick={clearAll}
-          title="Limpar quadro"
-          aria-label="Limpar quadro"
-          style={iconBtn}
-        >
-          <Eraser size={ICON} />
-          {confirmClear && "Clique de novo para limpar tudo"}
-        </button>
-      </div>
+      <TopMenu
+        boardName={current?.name ?? t("fallbackBoard")}
+        status={status !== "saved" && status !== "saving" ? t(status) : undefined}
+        sideOpen={sideOpen}
+        onToggleSidebar={() => setSideOpen((open) => !open)}
+        t={t}
+        fileInput={fileInput}
+        addFiles={addFiles}
+        textMode={textMode}
+        setTextMode={setTextMode}
+        groupMode={groupMode}
+        setGroupMode={setGroupMode}
+        selectedItem={selItem}
+        updateSelected={updateSelected}
+        renameSelectedGroup={() => sel && setEditingGroup(sel)}
+        pan={pan}
+        scale={scale}
+        resetView={() => {
+          setPan({ x: 0, y: 0 });
+          setScale(1);
+        }}
+        items={items}
+        exportPng={exportPng}
+        exportSelected={() => {
+          if (!selItem) return;
+          exportPng(
+            selItem.type === "group"
+              ? [selItem, ...membersOf(selItem, items)]
+              : [selItem],
+            t("selectedSuffix"),
+          );
+        }}
+        removeSelected={removeSelected}
+        clearAll={clearAll}
+        confirmClear={confirmClear}
+        canUndo={history.current.past.length > 0}
+        canRedo={history.current.future.length > 0}
+        undo={undo}
+        redo={redo}
+        language={language}
+        setLanguage={setLanguage}
+      />
 
       <div className="main">
-        <aside
-          className={"side" + (sideOpen ? "" : " closed")}
-          aria-label="Quadros"
-        >
-          <div
-            className="side-in"
-            style={{ display: "flex", flexDirection: "column" }}
-          >
-            <input
-              ref={importInput}
-              type="file"
-              accept=".BlackBoard,.json,application/json"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) importBoard(f);
-                e.target.value = "";
-              }}
-            />
-            <div style={{ display: "flex", gap: 6 }}>
-              <button
-                className="primary"
-                onClick={newBoard}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                Novo quadro
-              </button>
-              <button
-                onClick={() => importInput.current?.click()}
-                title="Importar quadro"
-                aria-label="Importar quadro"
-                style={iconBtn}
-              >
-                <FileUp size={ICON} />
-              </button>
-            </div>
-            <ul>
-              {boards.map((b) => (
-                <li
-                  key={b.id}
-                  className={
-                    "row" +
-                    (b.id === lib?.current ? " active" : "") +
-                    (dragBoard === b.id ? " dragging" : "") +
-                    (dropMark?.id === b.id
-                      ? dropMark.after
-                        ? " drop-after"
-                        : " drop-before"
-                      : "")
-                  }
-                  draggable={editing !== b.id}
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", b.id); // required by Firefox
-                    setDragBoard(b.id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!dragBoard) return; // ignore file drags
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    const r = e.currentTarget.getBoundingClientRect();
-                    const after = e.clientY > r.top + r.height / 2;
-                    setDropMark((m) =>
-                      m && m.id === b.id && m.after === after
-                        ? m
-                        : { id: b.id, after },
-                    );
-                  }}
-                  onDrop={(e) => {
-                    if (!dragBoard) return;
-                    e.preventDefault();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    reorderBoards(
-                      dragBoard,
-                      b.id,
-                      e.clientY > r.top + r.height / 2,
-                    );
-                    endBoardDrag();
-                  }}
-                  onDragEnd={endBoardDrag}
-                >
-                  {editing === b.id ? (
-                    <input
-                      className="rename"
-                      autoFocus
-                      defaultValue={b.name}
-                      onFocus={(e) => e.target.select()}
-                      onBlur={(e) => commitRename(b.id, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") {
-                          skipRename.current = true;
-                          e.currentTarget.blur();
-                        }
-                      }}
-                    />
-                  ) : (
-                    <button
-                      className="name"
-                      onClick={() => openBoard(b.id)}
-                      onDoubleClick={() => setEditing(b.id)}
-                    >
-                      {b.name}
-                    </button>
-                  )}
-                  <span className="acts">
-                    <button
-                      onClick={() => setEditing(b.id)}
-                      title="Renomear"
-                      aria-label="Renomear"
-                      style={actBtn}
-                    >
-                      <Pencil size={15} />
-                    </button>
-                    <button
-                      onClick={() => exportBoard(b.id)}
-                      title="Exportar quadro"
-                      aria-label="Exportar quadro"
-                      style={actBtn}
-                    >
-                      <FileDown size={15} />
-                    </button>
-                    <button
-                      onClick={() => deleteBoard(b.id)}
-                      title="Excluir"
-                      aria-label="Excluir"
-                      style={actBtn}
-                    >
-                      <Trash2 size={15} />
-                      {confirmDelete === b.id && "Certeza?"}
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div
-              className="status"
-              style={{ marginTop: "auto", paddingTop: 16 }}
-            >
-              Desenvolvido por{" "}
-              <a
-                href="https://next-frontend-portifolio.vercel.app/"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: "var(--accent)" }}
-              >
-                Lucas Figueiredo
-              </a>
-            </div>
-          </div>
-        </aside>
-
-        <div
-          ref={scroller}
-          className={"viewport" + (over ? " over" : "")}
-          style={{
-            backgroundPosition: `${pan.x}px ${pan.y}px`,
-            backgroundSize: `${28 * scale}px ${28 * scale}px`,
-            cursor: textMode || groupMode ? "crosshair" : "default",
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setOver(true);
-          }}
-          onDragLeave={() => setOver(false)}
+        <SideMenu
+          open={sideOpen}
+          boards={boards}
+          currentId={lib?.current}
+          t={t}
+          importInput={importInput}
+          importBoard={importBoard}
+          newBoard={newBoard}
+          editing={editing}
+          setEditing={setEditing}
+          commitRename={commitRename}
+          skipRename={skipRename}
+          openBoard={openBoard}
+          exportBoard={exportBoard}
+          deleteBoard={deleteBoard}
+          confirmDelete={confirmDelete}
+          dragBoard={dragBoard}
+          setDragBoard={setDragBoard}
+          dropMark={dropMark}
+          setDropMark={setDropMark}
+          reorderBoards={reorderBoards}
+          endBoardDrag={endBoardDrag}
+        />
+        <Board
+          items={items}
+          sel={sel}
+          setSel={setSel}
+          over={over}
+          setOver={setOver}
+          pan={pan}
+          scale={scale}
+          textMode={textMode}
+          groupMode={groupMode}
+          draw={draw}
+          scroller={scroller}
           onDrop={onDrop}
-          onMouseDown={(e) => {
-            // avoid the browser's middle-click autoscroll
-            if (e.button === 1) e.preventDefault();
-          }}
-          onPointerDown={startPan}
-          onPointerMove={movePan}
-          onPointerUp={endPan}
-        >
-          {!items.length && (
-            <div className="empty">
-              <div>
-                <b>Solte imagens aqui</b>
-                Arraste arquivos do seu computador, cole da área de
-                transferência ou use Adicionar imagens. Segure a roda do mouse
-                (botão do meio) e arraste para se mover; gire a roda para dar
-                zoom.
-              </div>
-            </div>
-          )}
-          <div
-            className="board"
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-              transformOrigin: "0 0",
-            }}
-          >
-            {items.map((it) => {
-              const isGroup = it.type === "group";
-              const gc = it.color ?? "var(--accent)";
-              return (
-                <div
-                  key={it.id}
-                  data-id={it.id}
-                  className={"item" + (sel === it.id ? " sel" : "")}
-                  style={{
-                    left: it.x,
-                    top: it.y,
-                    width: it.w,
-                    height: it.h,
-                    // groups sit behind every other item
-                    zIndex: isGroup ? 0 : it.z,
-                  }}
-                  onDoubleClick={() => {
-                    if (it.type === "text") setEditingText(it.id);
-                    if (isGroup) setEditingGroup(it.id);
-                  }}
-                  onPointerDown={(e) => startDrag(e, it, "move")}
-                  onPointerMove={moveDrag}
-                  onPointerUp={endDrag}
-                >
-                  {isGroup ? (
-                    <>
-                      <div
-                        style={{
-                          width: "100%",
-                          height: "100%",
-                          boxSizing: "border-box",
-                          border: `2px solid ${gc}`,
-                          borderRadius: 10,
-                          background: `color-mix(in srgb, ${gc} 8%, transparent)`,
-                        }}
-                      />
-                      <div
-                        style={{
-                          position: "absolute",
-                          left: 0,
-                          top: -32,
-                          width: "100%",
-                          height: 28,
-                        }}
-                      >
-                        {editingGroup === it.id ? (
-                          <input
-                            ref={groupRef}
-                            value={it.text ?? ""}
-                            placeholder="Título do grupo"
-                            maxLength={120}
-                            onChange={(e) => {
-                              const value = e.target.value;
-                              setItems((p) =>
-                                p.map((i) =>
-                                  i.id === it.id ? { ...i, text: value } : i,
-                                ),
-                              );
-                              setStatus("Salvando…");
-                            }}
-                            onBlur={() => setEditingGroup(null)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === "Escape")
-                                e.currentTarget.blur();
-                            }}
-                            style={{
-                              display: "block",
-                              width: "100%",
-                              height: "100%",
-                              boxSizing: "border-box",
-                              margin: 0,
-                              padding: 0,
-                              border: "none",
-                              outline: "none",
-                              background: "transparent",
-                              color: gc,
-                              fontFamily: fontCss(),
-                              fontSize: 16,
-                              fontWeight: 600,
-                              userSelect: "text",
-                            }}
-                          />
-                        ) : (
-                          <div
-                            style={{
-                              width: "100%",
-                              color: gc,
-                              fontFamily: fontCss(),
-                              fontSize: 16,
-                              fontWeight: 600,
-                              lineHeight: "28px",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                          >
-                            {it.text || "Grupo"}
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  ) : it.type === "text" ? (
-                    editingText === it.id ? (
-                      <textarea
-                        ref={textRef}
-                        value={it.text ?? ""}
-                        onChange={(e) => {
-                          const ta = e.currentTarget;
-                          const value = ta.value;
-                          // measure the content height so the node grows with the text
-                          ta.style.height = "auto";
-                          const h = ta.scrollHeight;
-                          ta.style.height = "";
-                          setItems((p) =>
-                            p.map((i) =>
-                              i.id === it.id
-                                ? {
-                                    ...i,
-                                    text: value,
-                                    h: Math.max(
-                                      Math.round((i.fs ?? 24) * 1.3),
-                                      h,
-                                    ),
-                                  }
-                                : i,
-                            ),
-                          );
-                          setStatus("Salvando…");
-                        }}
-                        onBlur={(e) => {
-                          const empty = !e.currentTarget.value.trim();
-                          setEditingText(null);
-                          if (empty) {
-                            setItems((p) => p.filter((i) => i.id !== it.id));
-                            setSel((s) => (s === it.id ? null : s));
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") e.currentTarget.blur();
-                        }}
-                        style={{
-                          display: "block",
-                          width: "100%",
-                          height: "100%",
-                          boxSizing: "border-box",
-                          margin: 0,
-                          padding: 0,
-                          border: "none",
-                          outline: "none",
-                          resize: "none",
-                          overflow: "hidden",
-                          background: "transparent",
-                          color: it.color ?? "var(--ink)",
-                          fontFamily: fontCss(it.ff),
-                          fontSize: it.fs ?? 24,
-                          lineHeight: 1.3,
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                          cursor: "text",
-                          userSelect: "text",
-                        }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: "100%",
-                          height: "100%",
-                          color: it.color ?? "var(--ink)",
-                          fontFamily: fontCss(it.ff),
-                          fontSize: it.fs ?? 24,
-                          lineHeight: 1.3,
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                        }}
-                      >
-                        {it.text}
-                      </div>
-                    )
-                  ) : (
-                    <img src={it.src} alt="" draggable={false} />
-                  )}
-                  <div
-                    className="handle"
-                    onPointerDown={(e) => startDrag(e, it, "resize")}
-                    onPointerMove={moveDrag}
-                    onPointerUp={endDrag}
-                  />
-                </div>
-              );
-            })}
-            {draw && (
-              <div
-                style={{
-                  position: "absolute",
-                  left: draw.x,
-                  top: draw.y,
-                  width: draw.w,
-                  height: draw.h,
-                  boxSizing: "border-box",
-                  border: "2px dashed var(--accent)",
-                  borderRadius: 10,
-                  background:
-                    "color-mix(in srgb, var(--accent) 8%, transparent)",
-                  pointerEvents: "none",
-                  zIndex: 100000,
-                }}
-              />
-            )}
-          </div>
-        </div>
+          startPan={startPan}
+          movePan={movePan}
+          endPan={endPan}
+          startDrag={startDrag}
+          moveDrag={moveDrag}
+          endDrag={endDrag}
+          editingText={editingText}
+          setEditingText={setEditingText}
+          editingGroup={editingGroup}
+          setEditingGroup={setEditingGroup}
+          textRef={textRef}
+          groupRef={groupRef}
+          updateItems={updateItems}
+          setStatus={setStatus}
+          t={t}
+          fontCss={fontCss}
+        />
       </div>
 
       {themeOpen && (
@@ -1659,8 +1232,8 @@ export default function App() {
             {(Object.keys(THEMES) as ThemeKey[]).map((k) => (
               <button
                 key={k}
-                title={THEMES[k].label}
-                aria-label={`Tema ${THEMES[k].label}`}
+                title={t(THEME_LABELS[k])}
+                aria-label={`${t("changeTheme")}: ${t(THEME_LABELS[k])}`}
                 aria-pressed={theme === k}
                 onClick={() => {
                   setTheme(k);
@@ -1682,8 +1255,8 @@ export default function App() {
           </div>
         )}
         <button
-          title="Mudar tema"
-          aria-label="Mudar tema"
+          title={t("changeTheme")}
+          aria-label={t("changeTheme")}
           aria-expanded={themeOpen}
           onClick={() => setThemeOpen((o) => !o)}
           style={{
