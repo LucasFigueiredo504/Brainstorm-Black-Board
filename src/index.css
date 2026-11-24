@@ -273,6 +273,9 @@ button.primary {
   outline: 3px dashed var(--accent);
   outline-offset: -6px;
 }
+.viewport.drawing {
+  cursor: crosshair;
+}
 .board {
   position: absolute;
   left: 0;
@@ -297,6 +300,23 @@ button.primary {
   pointer-events: none;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   border-radius: 2px;
+}
+.drawing-item,
+.drawing-item:active {
+  cursor: inherit;
+}
+.viewport.drawing .item,
+.viewport.drawing .item:active {
+  cursor: crosshair;
+}
+.viewport.panning .item,
+.viewport.panning .item:active {
+  cursor: grabbing;
+}
+.drawing-item svg {
+  display: block;
+  overflow: visible;
+  pointer-events: none;
 }
 .item.sel {
   outline: 2px solid var(--accent);
@@ -336,4 +356,63 @@ button.primary {
   font-size: 20px;
   font-weight: 500;
   margin-bottom: 4px;
+}
+
+.ink-toolbar {
+  position: fixed;
+  right: 12px;
+  top: 50%;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bar);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.2);
+}
+.ink-toolbar .ink-tool,
+.ink-toolbar .ink-color {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+}
+.ink-toolbar .ink-color {
+  position: relative;
+  cursor: pointer;
+}
+.ink-toolbar .ink-color input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.ink-toolbar .ink-tool.active {
+  color: var(--accent);
+  background: var(--hover);
+  border-color: var(--line);
+}
+.ink-toolbar .ink-color span {
+  width: 18px;
+  height: 18px;
+  border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+  border-radius: 50%;
+}
+.ink-toolbar .ink-color:focus-within {
+  border-color: var(--accent);
+}
+.ink-divider {
+  width: 24px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--line);
 }

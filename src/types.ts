@@ -9,6 +9,18 @@ import type {
 export type Language = "en" | "pt" | "es";
 export type ThemeKey = "dark" | "white" | "beige";
 export type DragMode = "move" | "resize";
+export type DrawMode = "pen" | "eraser";
+
+export interface StrokePoint {
+  x: number;
+  y: number;
+}
+
+export interface Stroke {
+  points: StrokePoint[];
+  color: string;
+  width: number;
+}
 
 export interface Item {
   id: string;
@@ -18,11 +30,12 @@ export interface Item {
   w: number;
   h: number;
   z: number;
-  type?: "image" | "text" | "group";
+  type?: "image" | "text" | "group" | "drawing";
   text?: string;
   fs?: number;
   ff?: string;
   color?: string;
+  strokes?: Stroke[];
 }
 
 export interface BoardMeta {
@@ -72,6 +85,10 @@ export interface TopMenuProps {
   setTextMode: Dispatch<SetStateAction<boolean>>;
   groupMode: boolean;
   setGroupMode: Dispatch<SetStateAction<boolean>>;
+  drawMode: DrawMode | null;
+  setDrawMode: Dispatch<SetStateAction<DrawMode | null>>;
+  penOpen: boolean;
+  setPenOpen: Dispatch<SetStateAction<boolean>>;
   selectedItem?: Item;
   updateSelected: (patch: Partial<Item>) => void;
   renameSelectedGroup: () => void;
@@ -126,12 +143,17 @@ export interface BoardProps {
   scale: number;
   textMode: boolean;
   groupMode: boolean;
+  drawMode: DrawMode | null;
+  spacePan: boolean;
+  isPanning: boolean;
+  penColor: string;
+  strokePreview: Stroke | null;
   draw: Rect | null;
   scroller: RefObject<HTMLDivElement | null>;
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   startPan: (event: PointerEvent<HTMLDivElement>) => void;
   movePan: (event: PointerEvent<HTMLDivElement>) => void;
-  endPan: () => void;
+  endPan: (event: PointerEvent<HTMLDivElement>) => void;
   startDrag: (
     event: PointerEvent<HTMLDivElement>,
     item: Item,
@@ -178,6 +200,9 @@ export interface TranslationMessages {
   fallbackBoard: string;
   addImages: string;
   addText: string;
+  pen: string;
+  eraser: string;
+  penColor: string;
   clickCanvas: string;
   createGroup: string;
   drawFrame: string;

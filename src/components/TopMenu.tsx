@@ -8,6 +8,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Pencil,
+  PenLine,
   Redo2,
   Trash2,
   Type,
@@ -44,6 +45,10 @@ export default function TopMenu({
   setTextMode,
   groupMode,
   setGroupMode,
+  drawMode,
+  setDrawMode,
+  penOpen,
+  setPenOpen,
   selectedItem,
   updateSelected,
   renameSelectedGroup,
@@ -106,10 +111,33 @@ export default function TopMenu({
           <ImagePlus size={ICON} />
         </button>
         <button
+          className={drawMode ? "primary" : undefined}
+          onClick={() => {
+            if (penOpen) {
+              setPenOpen(false);
+              setDrawMode(null);
+            } else {
+              setPenOpen(true);
+              setDrawMode("pen");
+              setTextMode(false);
+              setGroupMode(false);
+            }
+          }}
+          title={t("pen")}
+          aria-label={t("pen")}
+          aria-expanded={penOpen}
+          aria-pressed={drawMode === "pen"}
+          style={iconBtn}
+        >
+          <PenLine size={ICON} />
+        </button>
+        <button
           className={textMode ? "primary" : undefined}
           onClick={() => {
             setTextMode((mode) => !mode);
             setGroupMode(() => false);
+            setDrawMode(null);
+            setPenOpen(false);
           }}
           title={t("addText")}
           aria-label={t("addText")}
@@ -124,6 +152,8 @@ export default function TopMenu({
           onClick={() => {
             setGroupMode((mode) => !mode);
             setTextMode(() => false);
+            setDrawMode(null);
+            setPenOpen(false);
           }}
           title={t("createGroup")}
           aria-label={t("createGroup")}

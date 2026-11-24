@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, PointerEvent } from "react";
+import { Eraser, PenLine } from "lucide-react";
 import { getInitialLanguage, TRANSLATIONS } from "./i18n";
 import type {
   DragState,
+  DrawMode,
   Item,
   Library,
   Language,
   Rect,
+  Stroke,
   ThemeKey,
   TranslationKey,
 } from "./types";
@@ -134,6 +137,34 @@ const num = (v: unknown, d: number) =>
 const hexOrUndef = (v: unknown) =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
 
+function cleanStrokes(raw: unknown): Stroke[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const stroke = entry as Record<string, unknown>;
+    if (!Array.isArray(stroke.points)) return [];
+    const points = stroke.points.flatMap((point) => {
+      if (!point || typeof point !== "object") return [];
+      const { x, y } = point as Record<string, unknown>;
+      return typeof x === "number" &&
+        Number.isFinite(x) &&
+        typeof y === "number" &&
+        Number.isFinite(y)
+        ? [{ x, y }]
+        : [];
+    });
+    const color = hexOrUndef(stroke.color);
+    if (!points.length || !color) return [];
+    return [
+      {
+        points,
+        color,
+        width: Math.min(64, Math.max(1, num(stroke.width, 4))),
+      },
+    ];
+  });
+}
+
 // Validate imported items and keep only known fields (with fresh ids)
 function cleanItems(raw: unknown): Item[] {
   if (!Array.isArray(raw)) throw new Error("Invalid file");
@@ -149,7 +180,10 @@ function cleanItems(raw: unknown): Item[] {
       h: Math.max(1, num(o.h, 100)),
       z: num(o.z, out.length + 1),
     };
-    if (o.type === "text") {
+    if (o.type === "drawing") {
+      const strokes = cleanStrokes(o.strokes);
+      if (strokes.length) out.push({ ...base, src: "", type: "drawing", strokes });
+    } else if (o.type === "text") {
       out.push({
         ...base,
         src: "",
@@ -177,6 +211,84 @@ function cleanItems(raw: unknown): Item[] {
 
 const topZ = (list: Item[]) => list.reduce((m, i) => Math.max(m, i.z), 0) + 1;
 
+function normalizeDrawing(strokes: Stroke[]) {
+  const points = strokes.flatMap((stroke) => stroke.points);
+  const padding = Math.max(...strokes.map((stroke) => stroke.width / 2)) + 1;
+  const minX = Math.min(...points.map((point) => point.x));
+  const minY = Math.min(...points.map((point) => point.y));
+  const maxX = Math.max(...points.map((point) => point.x));
+  const maxY = Math.max(...points.map((point) => point.y));
+  const x = minX - padding;
+  const y = minY - padding;
+  return {
+    x,
+    y,
+    w: Math.max(1, maxX - minX + padding * 2),
+    h: Math.max(1, maxY - minY + padding * 2),
+    strokes: strokes.map((stroke) => ({
+      ...stroke,
+      points: stroke.points.map((point) => ({
+        x: point.x - x,
+        y: point.y - y,
+      })),
+    })),
+  };
+}
+
+const pointSegmentDistanceSquared = (
+  point: { x: number; y: number },
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+) => {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  if (!dx && !dy) return (point.x - start.x) ** 2 + (point.y - start.y) ** 2;
+  const t = Math.max(
+    0,
+    Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy)),
+  );
+  return (point.x - (start.x + t * dx)) ** 2 + (point.y - (start.y + t * dy)) ** 2;
+};
+
+function strokeTouchesEraser(
+  stroke: Stroke,
+  eraserPoints: { x: number; y: number }[],
+  origin: { x: number; y: number },
+  radius: number,
+) {
+  const path = stroke.points.map((point) => ({
+    x: point.x + origin.x,
+    y: point.y + origin.y,
+  }));
+  const threshold = (radius + stroke.width / 2) ** 2;
+  const segments: Array<
+    [{ x: number; y: number }, { x: number; y: number }]
+  > = [];
+  for (let index = 1; index < path.length; index++) {
+    const start = path[index - 1];
+    const end = path[index];
+    if (start && end) segments.push([start, end]);
+  }
+  const eraserSamples = eraserPoints.flatMap((point, index) => {
+    if (!index) return [point];
+    const previous = eraserPoints[index - 1];
+    const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
+    const steps = Math.max(1, Math.ceil(distance / 4));
+    return Array.from({ length: steps }, (_, step) => ({
+      x: previous.x + ((point.x - previous.x) * (step + 1)) / steps,
+      y: previous.y + ((point.y - previous.y) * (step + 1)) / steps,
+    }));
+  });
+  return eraserSamples.some((sample) =>
+    segments.length
+      ? segments.some(
+          ([start, end]) =>
+            pointSegmentDistanceSquared(sample, start, end) <= threshold,
+        )
+      : (sample.x - path[0].x) ** 2 + (sample.y - path[0].y) ** 2 <= threshold,
+  );
+}
+
 export default function App() {
   const [language, setLanguage] = useState<Language>(getInitialLanguage);
   const t = (key: TranslationKey) => TRANSLATIONS[language][key];
@@ -198,6 +310,8 @@ export default function App() {
   const [sideOpen, setSideOpen] = useState(() => window.innerWidth > 700);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [scale, setScale] = useState(1);
+  const [spacePan, setSpacePan] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
   const [theme, setTheme] = useState<ThemeKey>(() => {
     try {
       const t = localStorage.getItem("wb-theme");
@@ -209,6 +323,10 @@ export default function App() {
   });
   const [themeOpen, setThemeOpen] = useState(false);
   const [textMode, setTextMode] = useState(false);
+  const [drawMode, setDrawMode] = useState<DrawMode | null>(null);
+  const [penOpen, setPenOpen] = useState(false);
+  const [penColor, setPenColor] = useState("#2f6fed");
+  const [strokePreview, setStrokePreview] = useState<Stroke | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
   const [groupMode, setGroupMode] = useState(false);
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
@@ -233,8 +351,15 @@ export default function App() {
     ox: number;
     oy: number;
   } | null>(null);
+  const spacePanHeld = useRef(false);
   const drawStart = useRef<{ x: number; y: number } | null>(null);
   const drawRect = useRef<Rect | null>(null);
+  const activeStroke = useRef<{
+    mode: DrawMode;
+    points: { x: number; y: number }[];
+    color: string;
+    width: number;
+  } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
@@ -435,6 +560,10 @@ export default function App() {
     setScale(1);
     setEditingText(null);
     setEditingGroup(null);
+    setDrawMode(null);
+    setPenOpen(false);
+    activeStroke.current = null;
+    setStrokePreview(null);
     setGroupMode(false);
     setDraw(null);
     drawStart.current = null;
@@ -589,13 +718,22 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       const tag = target.tagName;
-      if (
+      const isTextInput =
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
-        target.isContentEditable
-      )
+        target.isContentEditable;
+      if (
+        e.code === "Space" &&
+        !e.repeat &&
+        !isTextInput
+      ) {
+        e.preventDefault();
+        spacePanHeld.current = true;
+        setSpacePan(true);
         return;
+      }
+      if (isTextInput) return;
       if (e.ctrlKey || e.metaKey) {
         const key = e.key.toLowerCase();
         if (key === "z") {
@@ -637,6 +775,10 @@ export default function App() {
       if (e.key === "Escape") {
         setTextMode(false);
         setGroupMode(false);
+        setDrawMode(null);
+        setPenOpen(false);
+        activeStroke.current = null;
+        setStrokePreview(null);
         setDraw(null);
         drawStart.current = null;
         drawRect.current = null;
@@ -645,9 +787,24 @@ export default function App() {
     };
     window.addEventListener("paste", onPaste);
     window.addEventListener("keydown", onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      spacePanHeld.current = false;
+      setSpacePan(false);
+    };
+    const onWindowBlur = () => {
+      spacePanHeld.current = false;
+      setSpacePan(false);
+      setIsPanning(false);
+      panDrag.current = null;
+    };
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [addFiles, items, redo, removeSelected, sel, undo]);
 
@@ -676,6 +833,8 @@ export default function App() {
     it: Item,
     mode: DragState["mode"],
   ) => {
+    if (spacePanHeld.current && e.button === 0) return;
+    if (drawMode) return;
     // Group tool active: let the press bubble up so a frame can be drawn
     if (groupMode) return;
     // While a text/title is being edited, let the input handle the pointer
@@ -686,6 +845,7 @@ export default function App() {
     // Only the left button selects/moves/resizes; other buttons
     // (middle = pan) bubble up to the viewport
     if (e.button !== 0) return;
+    scroller.current?.focus({ preventScroll: true });
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setSel(it.id);
@@ -754,6 +914,30 @@ export default function App() {
   };
 
   const startPan = (e: PointerEvent<HTMLDivElement>) => {
+    if (spacePanHeld.current && e.button === 0) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      panDrag.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+      setIsPanning(true);
+      return;
+    }
+    if (drawMode && e.button === 0) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      activeStroke.current = {
+        mode: drawMode,
+        points: [toBoard(e.clientX, e.clientY)],
+        color: penColor,
+        width: drawMode === "eraser" ? 24 : 4,
+      };
+      setStrokePreview({
+        points: activeStroke.current.points,
+        color: penColor,
+        width: activeStroke.current.width,
+      });
+      setSel(null);
+      return;
+    }
     // Group tool: start drawing the frame
     if (groupMode && e.button === 0) {
       e.preventDefault();
@@ -806,8 +990,23 @@ export default function App() {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     panDrag.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+    setIsPanning(true);
   };
   const movePan = (e: PointerEvent<HTMLDivElement>) => {
+    const active = activeStroke.current;
+    if (active) {
+      const point = toBoard(e.clientX, e.clientY);
+      const previous = active.points[active.points.length - 1];
+      if (Math.hypot(point.x - previous.x, point.y - previous.y) >= 1) {
+        active.points.push(point);
+        setStrokePreview({
+          points: [...active.points],
+          color: active.color,
+          width: active.width,
+        });
+      }
+      return;
+    }
     const s = drawStart.current;
     if (s) {
       const p = toBoard(e.clientX, e.clientY);
@@ -825,8 +1024,100 @@ export default function App() {
     if (!d) return;
     setPan({ x: d.ox + e.clientX - d.sx, y: d.oy + e.clientY - d.sy });
   };
-  const endPan = () => {
+  const endPan = (event: PointerEvent<HTMLDivElement>) => {
+    const active = activeStroke.current;
+    if (active) {
+      activeStroke.current = null;
+      setIsPanning(false);
+      setStrokePreview(null);
+      if (event.type === "pointercancel") return;
+      const point = toBoard(event.clientX, event.clientY);
+      const previous = active.points[active.points.length - 1];
+      if (Math.hypot(point.x - previous.x, point.y - previous.y) > 0) {
+        active.points.push(point);
+      }
+      if (active.mode === "pen") {
+        const drawing = itemsRef.current.find(
+          (item) => item.type === "drawing",
+        );
+        const globalStrokes = drawing
+          ? (drawing.strokes ?? []).map((stroke) => ({
+              ...stroke,
+              points: stroke.points.map((entry) => ({
+                x: entry.x + drawing.x,
+                y: entry.y + drawing.y,
+              })),
+            }))
+          : [];
+        globalStrokes.push({
+          points: active.points,
+          color: active.color,
+          width: active.width,
+        });
+        const normalized = normalizeDrawing(globalStrokes);
+        const nextDrawing: Item = {
+          id: drawing?.id ?? crypto.randomUUID(),
+          src: "",
+          type: "drawing",
+          ...normalized,
+          z: zTop.current++,
+        };
+        updateItems((previousItems) =>
+          drawing
+            ? previousItems.map((item) =>
+                item.id === drawing.id ? nextDrawing : item,
+              )
+            : [...previousItems, nextDrawing],
+        );
+        setStatus("saving");
+      } else {
+        const drawing = itemsRef.current.find(
+          (item) => item.type === "drawing",
+        );
+        if (drawing?.strokes?.length) {
+          const remaining = drawing.strokes.filter(
+            (stroke) =>
+              !strokeTouchesEraser(stroke, active.points, drawing, active.width / 2),
+          );
+          if (remaining.length !== drawing.strokes.length) {
+            if (remaining.length) {
+              const normalized = normalizeDrawing(
+                remaining.map((stroke) => ({
+                  ...stroke,
+                  points: stroke.points.map((entry) => ({
+                    x: entry.x + drawing.x,
+                    y: entry.y + drawing.y,
+                  })),
+                })),
+              );
+              updateItems((previousItems) =>
+                previousItems.map((item) =>
+                  item.id === drawing.id
+                    ? { ...item, ...normalized }
+                    : item,
+                ),
+              );
+            } else {
+              updateItems((previousItems) =>
+                previousItems.filter((item) => item.id !== drawing.id),
+              );
+            }
+            setStatus("saving");
+          }
+        }
+      }
+      return;
+    }
+    if (event.type === "pointercancel") {
+      panDrag.current = null;
+      setIsPanning(false);
+      drawStart.current = null;
+      drawRect.current = null;
+      setDraw(null);
+      return;
+    }
     panDrag.current = null;
+    setIsPanning(false);
     if (!drawStart.current) return;
     const r = drawRect.current;
     drawStart.current = null;
@@ -949,6 +1240,37 @@ export default function App() {
         ctx.closePath();
       };
       for (const it of [...list].sort((a, b) => a.z - b.z)) {
+        if (it.type === "drawing") {
+          ctx.save();
+          for (const stroke of it.strokes ?? []) {
+            const points = stroke.points;
+            if (!points.length) continue;
+            ctx.beginPath();
+            ctx.moveTo(
+              (it.x + points[0].x - minX) * k,
+              (it.y + points[0].y - minY) * k,
+            );
+            for (const point of points.slice(1)) {
+              ctx.lineTo(
+                (it.x + point.x - minX) * k,
+                (it.y + point.y - minY) * k,
+              );
+            }
+            if (points.length === 1) {
+              ctx.lineTo(
+                (it.x + points[0].x - minX + 0.01) * k,
+                (it.y + points[0].y - minY) * k,
+              );
+            }
+            ctx.strokeStyle = stroke.color;
+            ctx.lineWidth = stroke.width * k;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          }
+          ctx.restore();
+          continue;
+        }
         if (it.type === "group") {
           const c = it.color ?? accent;
           const gx = (it.x - minX) * k;
@@ -1111,6 +1433,10 @@ export default function App() {
         setTextMode={setTextMode}
         groupMode={groupMode}
         setGroupMode={setGroupMode}
+        drawMode={drawMode}
+        setDrawMode={setDrawMode}
+        penOpen={penOpen}
+        setPenOpen={setPenOpen}
         selectedItem={selItem}
         updateSelected={updateSelected}
         renameSelectedGroup={() => sel && setEditingGroup(sel)}
@@ -1176,6 +1502,11 @@ export default function App() {
           scale={scale}
           textMode={textMode}
           groupMode={groupMode}
+          drawMode={drawMode}
+          spacePan={spacePan}
+          isPanning={isPanning}
+          penColor={penColor}
+          strokePreview={strokePreview}
           draw={draw}
           scroller={scroller}
           onDrop={onDrop}
@@ -1197,6 +1528,42 @@ export default function App() {
           fontCss={fontCss}
         />
       </div>
+
+      {penOpen && (
+        <div className="ink-toolbar" role="toolbar" aria-label={t("pen")}>
+          <button
+            className={drawMode === "pen" ? "ink-tool active" : "ink-tool"}
+            title={t("pen")}
+            aria-label={t("pen")}
+            aria-pressed={drawMode === "pen"}
+            onClick={() => setDrawMode("pen")}
+          >
+            <PenLine size={20} />
+          </button>
+          <button
+            className={drawMode === "eraser" ? "ink-tool active" : "ink-tool"}
+            title={t("eraser")}
+            aria-label={t("eraser")}
+            aria-pressed={drawMode === "eraser"}
+            onClick={() => setDrawMode("eraser")}
+          >
+            <Eraser size={20} />
+          </button>
+          <div className="ink-divider" />
+          <label className="ink-color" title={t("penColor")}>
+            <input
+              type="color"
+              value={penColor}
+              aria-label={t("penColor")}
+              onChange={(event) => {
+                setPenColor(event.target.value);
+                setDrawMode("pen");
+              }}
+            />
+            <span style={{ background: penColor }} />
+          </label>
+        </div>
+      )}
 
       {themeOpen && (
         <div
