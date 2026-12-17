@@ -352,6 +352,12 @@ export default function App() {
     oy: number;
   } | null>(null);
   const spacePanHeld = useRef(false);
+  const activePointer = useRef<{
+    pointerId: number;
+    button: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const drawStart = useRef<{ x: number; y: number } | null>(null);
   const drawRect = useRef<Rect | null>(null);
   const activeStroke = useRef<{
@@ -731,6 +737,22 @@ export default function App() {
         e.preventDefault();
         spacePanHeld.current = true;
         setSpacePan(true);
+        const pointer = activePointer.current;
+        if (pointer?.button === 0) {
+          panDrag.current = {
+            sx: pointer.x,
+            sy: pointer.y,
+            ox: panRef.current.x,
+            oy: panRef.current.y,
+          };
+          drag.current = null;
+          activeStroke.current = null;
+          setStrokePreview(null);
+          drawStart.current = null;
+          drawRect.current = null;
+          setDraw(null);
+          setIsPanning(true);
+        }
         return;
       }
       if (isTextInput) return;
@@ -791,12 +813,15 @@ export default function App() {
       if (e.code !== "Space") return;
       spacePanHeld.current = false;
       setSpacePan(false);
+      panDrag.current = null;
+      setIsPanning(false);
     };
     const onWindowBlur = () => {
       spacePanHeld.current = false;
       setSpacePan(false);
       setIsPanning(false);
       panDrag.current = null;
+      activePointer.current = null;
     };
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onWindowBlur);
@@ -833,6 +858,12 @@ export default function App() {
     it: Item,
     mode: DragState["mode"],
   ) => {
+    activePointer.current = {
+      pointerId: e.pointerId,
+      button: e.button,
+      x: e.clientX,
+      y: e.clientY,
+    };
     if (spacePanHeld.current && e.button === 0) return;
     if (drawMode) return;
     // Group tool active: let the press bubble up so a frame can be drawn
@@ -875,6 +906,10 @@ export default function App() {
   };
 
   const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (activePointer.current?.pointerId === e.pointerId) {
+      activePointer.current.x = e.clientX;
+      activePointer.current.y = e.clientY;
+    }
     const d = drag.current;
     if (!d) return;
     const dx = (e.clientX - d.sx) / scale;
@@ -914,6 +949,12 @@ export default function App() {
   };
 
   const startPan = (e: PointerEvent<HTMLDivElement>) => {
+    activePointer.current = {
+      pointerId: e.pointerId,
+      button: e.button,
+      x: e.clientX,
+      y: e.clientY,
+    };
     if (spacePanHeld.current && e.button === 0) {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -993,6 +1034,10 @@ export default function App() {
     setIsPanning(true);
   };
   const movePan = (e: PointerEvent<HTMLDivElement>) => {
+    if (activePointer.current?.pointerId === e.pointerId) {
+      activePointer.current.x = e.clientX;
+      activePointer.current.y = e.clientY;
+    }
     const active = activeStroke.current;
     if (active) {
       const point = toBoard(e.clientX, e.clientY);
@@ -1025,6 +1070,9 @@ export default function App() {
     setPan({ x: d.ox + e.clientX - d.sx, y: d.oy + e.clientY - d.sy });
   };
   const endPan = (event: PointerEvent<HTMLDivElement>) => {
+    if (activePointer.current?.pointerId === event.pointerId) {
+      activePointer.current = null;
+    }
     const active = activeStroke.current;
     if (active) {
       activeStroke.current = null;

@@ -73,6 +73,7 @@ export default function Board({
       }}
       onDragLeave={() => setOver(false)}
       onDrop={onDrop}
+      onContextMenu={(event) => event.preventDefault()}
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault();
       }}
