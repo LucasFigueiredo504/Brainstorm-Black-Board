@@ -89,6 +89,7 @@ export interface TopMenuProps {
   setDrawMode: Dispatch<SetStateAction<DrawMode | null>>;
   penOpen: boolean;
   setPenOpen: Dispatch<SetStateAction<boolean>>;
+  clearSelection: () => void;
   selectedItem?: Item;
   updateSelected: (patch: Partial<Item>) => void;
   renameSelectedGroup: () => void;

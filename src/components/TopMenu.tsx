@@ -49,6 +49,7 @@ export default function TopMenu({
   setDrawMode,
   penOpen,
   setPenOpen,
+  clearSelection,
   selectedItem,
   updateSelected,
   renameSelectedGroup,
@@ -113,6 +114,7 @@ export default function TopMenu({
         <button
           className={drawMode ? "primary" : undefined}
           onClick={() => {
+            clearSelection();
             if (penOpen) {
               setPenOpen(false);
               setDrawMode(null);
@@ -134,6 +136,7 @@ export default function TopMenu({
         <button
           className={textMode ? "primary" : undefined}
           onClick={() => {
+            clearSelection();
             setTextMode((mode) => !mode);
             setGroupMode(() => false);
             setDrawMode(null);
@@ -150,6 +153,7 @@ export default function TopMenu({
         <button
           className={groupMode ? "primary" : undefined}
           onClick={() => {
+            clearSelection();
             setGroupMode((mode) => !mode);
             setTextMode(() => false);
             setDrawMode(null);

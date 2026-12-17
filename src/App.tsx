@@ -1485,6 +1485,7 @@ export default function App() {
         setDrawMode={setDrawMode}
         penOpen={penOpen}
         setPenOpen={setPenOpen}
+        clearSelection={() => setSel(null)}
         selectedItem={selItem}
         updateSelected={updateSelected}
         renameSelectedGroup={() => sel && setEditingGroup(sel)}
@@ -1584,7 +1585,10 @@ export default function App() {
             title={t("pen")}
             aria-label={t("pen")}
             aria-pressed={drawMode === "pen"}
-            onClick={() => setDrawMode("pen")}
+            onClick={() => {
+              setSel(null);
+              setDrawMode("pen");
+            }}
           >
             <PenLine size={20} />
           </button>
@@ -1593,7 +1597,10 @@ export default function App() {
             title={t("eraser")}
             aria-label={t("eraser")}
             aria-pressed={drawMode === "eraser"}
-            onClick={() => setDrawMode("eraser")}
+            onClick={() => {
+              setSel(null);
+              setDrawMode("eraser");
+            }}
           >
             <Eraser size={20} />
           </button>
@@ -1604,6 +1611,7 @@ export default function App() {
               value={penColor}
               aria-label={t("penColor")}
               onChange={(event) => {
+                setSel(null);
                 setPenColor(event.target.value);
                 setDrawMode("pen");
               }}
