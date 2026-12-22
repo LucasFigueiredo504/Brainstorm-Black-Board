@@ -182,7 +182,8 @@ function cleanItems(raw: unknown): Item[] {
     };
     if (o.type === "drawing") {
       const strokes = cleanStrokes(o.strokes);
-      if (strokes.length) out.push({ ...base, src: "", type: "drawing", strokes });
+      if (strokes.length)
+        out.push({ ...base, src: "", type: "drawing", strokes });
     } else if (o.type === "text") {
       out.push({
         ...base,
@@ -245,9 +246,15 @@ const pointSegmentDistanceSquared = (
   if (!dx && !dy) return (point.x - start.x) ** 2 + (point.y - start.y) ** 2;
   const t = Math.max(
     0,
-    Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy)),
+    Math.min(
+      1,
+      ((point.x - start.x) * dx + (point.y - start.y) * dy) /
+        (dx * dx + dy * dy),
+    ),
   );
-  return (point.x - (start.x + t * dx)) ** 2 + (point.y - (start.y + t * dy)) ** 2;
+  return (
+    (point.x - (start.x + t * dx)) ** 2 + (point.y - (start.y + t * dy)) ** 2
+  );
 };
 
 function strokeTouchesEraser(
@@ -261,9 +268,8 @@ function strokeTouchesEraser(
     y: point.y + origin.y,
   }));
   const threshold = (radius + stroke.width / 2) ** 2;
-  const segments: Array<
-    [{ x: number; y: number }, { x: number; y: number }]
-  > = [];
+  const segments: Array<[{ x: number; y: number }, { x: number; y: number }]> =
+    [];
   for (let index = 1; index < path.length; index++) {
     const start = path[index - 1];
     const end = path[index];
@@ -450,7 +456,10 @@ export default function App() {
     (async () => {
       try {
         const l = await loadLibrary(
-          TRANSLATIONS[getInitialLanguage()].boardNumber.replace("{number}", "1"),
+          TRANSLATIONS[getInitialLanguage()].boardNumber.replace(
+            "{number}",
+            "1",
+          ),
         );
         const saved = await loadItems(l.current);
         activeId.current = l.current;
@@ -603,7 +612,10 @@ export default function App() {
         ...lib.boards,
         {
           id,
-          name: t("boardNumber").replace("{number}", String(lib.boards.length + 1)),
+          name: t("boardNumber").replace(
+            "{number}",
+            String(lib.boards.length + 1),
+          ),
         },
       ],
       current: id,
@@ -729,11 +741,7 @@ export default function App() {
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
         target.isContentEditable;
-      if (
-        e.code === "Space" &&
-        !e.repeat &&
-        !isTextInput
-      ) {
+      if (e.code === "Space" && !e.repeat && !isTextInput) {
         e.preventDefault();
         spacePanHeld.current = true;
         setSpacePan(true);
@@ -1125,7 +1133,12 @@ export default function App() {
         if (drawing?.strokes?.length) {
           const remaining = drawing.strokes.filter(
             (stroke) =>
-              !strokeTouchesEraser(stroke, active.points, drawing, active.width / 2),
+              !strokeTouchesEraser(
+                stroke,
+                active.points,
+                drawing,
+                active.width / 2,
+              ),
           );
           if (remaining.length !== drawing.strokes.length) {
             if (remaining.length) {
@@ -1140,9 +1153,7 @@ export default function App() {
               );
               updateItems((previousItems) =>
                 previousItems.map((item) =>
-                  item.id === drawing.id
-                    ? { ...item, ...normalized }
-                    : item,
+                  item.id === drawing.id ? { ...item, ...normalized } : item,
                 ),
               );
             } else {
@@ -1471,7 +1482,9 @@ export default function App() {
     <>
       <TopMenu
         boardName={current?.name ?? t("fallbackBoard")}
-        status={status !== "saved" && status !== "saving" ? t(status) : undefined}
+        status={
+          status !== "saved" && status !== "saving" ? t(status) : undefined
+        }
         sideOpen={sideOpen}
         onToggleSidebar={() => setSideOpen((open) => !open)}
         t={t}

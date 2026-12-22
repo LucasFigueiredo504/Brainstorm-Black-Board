@@ -10,6 +10,7 @@ import {
   Pencil,
   PenLine,
   Redo2,
+  Trash,
   Trash2,
   Type,
   Undo2,
@@ -285,7 +286,7 @@ export default function TopMenu({
           aria-label={t("clearBoard")}
           style={iconBtn}
         >
-          <Eraser size={ICON} />
+          <Trash size={ICON} />
           {confirmClear && t("clearConfirm")}
         </button>
         <select
