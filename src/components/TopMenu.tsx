@@ -1,6 +1,5 @@
 import {
   Download,
-  Eraser,
   Frame,
   ImageDown,
   ImagePlus,
